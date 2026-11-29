@@ -1,0 +1,7 @@
+{
+  "name": "HomeStock",
+  "type": "development",
+  "status": "local-first-core",
+  "repository": "https://github.com/ymhomer/HomeStock",
+  "pagesBase": "/HomeStock/"
+}

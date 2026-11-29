@@ -1,0 +1,17 @@
+# Design and interaction system
+
+## Visual direction
+Consumer app, not enterprise WMS. Calm neutral white/off-white, restrained green accent (#285e49 as starting point), semantic warning/danger, consistent Ionicons outline, system typography and clear hierarchy. Avoid nested cards, redundant instructions, excessive badges and dashboard KPIs. Use actual photos where present; generic SVG icon fallback, not identical food emoji. English UI. Names and codes are content, not translation keys. Translate via stable i18n keys, never translate user's labels or mutate stored data on language switch.
+
+## Stable layout contract
+- Ionic app/page shell with top toolbar, independently scrolling ion-content and tab bar/action bar. Mobile shell fits actual visible viewport; account for safe area, keyboard and orientation; use visualViewport only where necessary, avoid double inset adjustments. Desktop navigation/side panel can adapt at content breakpoints. No body scroll alongside content scroll. Do not disable browser zoom/accessibility.
+- Search mobile: full-height page/overlay, stable top anchored input regardless of 0/1/100 results; content only scrolls, recent queries and room suggestions before input; All/Items/Spaces filters; no results message; keep query/scroll on detail return. Desktop fixed-size dialog with constrained content. IME composition-safe; clear, escape and back behave predictably. Single focus style with focus-within. Keyboard dismiss must not jump search container.
+- Forms: title/header fixed, content scroll, save/cancel accessible, draft survives nested location selector. Small actions use sheets; lengthy forms use full-screen or stable high sheet. Do not resize overlay based on filtered results. Trap focus for modals, restore on close. Native back closes top overlay before leaving page; confirm dirty discard.
+- Location picker: never flattened full-path native select. Browse direct children, select current node separately from opening children, breadcrumbs, back, recent/favorite, search names/aliases/codes; exclude self and descendants in container move. Unassigned explicit. Display compact label and full path on demand; multi-location show main plus count.
+- Settings: sectioned rows, toggles commit immediately, edit dialogs for names and complex values; no global Add item button. Template selection supplies defaults with editable overrides.
+
+## Tokens and responsive constraints
+Use shared semantic tokens for background, text, border, accent, status, type scale, spacing (4/8/12/16/24/32), radius and elevation. Main controls: 44 CSS px minimum touch target as project target (48 primary), icon button 44x44, list rows >=56 where practical, nav ~64 plus safe area; compact desktop controls only when appropriate. No arbitrary fixed pixel layout; text wraps at semantic boundaries, buttons preserve labels (nowrap, flex-shrink:0), inputs have min-width:0; switch rows stack when needed, grid minmax(0,1fr). Allow large text, reduced motion, visible focus, contrast and keyboard controls. Test actual long names in English and Chinese. Avoid horizontal overflow at 320px. Use adaptive layout not just shrinking desktop. Use WCAG 2.2 AA as target, not an unverified compliance claim.
+
+## References
+reference/home-inventory-prototype-v0.5.html is existing Vanilla JS functional prototype; screenshots in reference/ are previous rendered examples, not final visual acceptance. Preserve approved Home Hub direction while fixing interaction defects; avoid introducing new unapproved visual patterns.

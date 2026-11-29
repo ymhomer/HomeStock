@@ -1,0 +1,13 @@
+# HOMESTOCK — Codex instructions
+
+## Product direction
+HOMESTOCK is a local-first, cloud-optional household inventory PWA. English UI by default; preserve user-entered names in any language. Read PRODUCT_SPEC.md, DESIGN_SYSTEM.md, DATA_MODEL.md, COLLABORATION.md and TEST_PLAN.md before implementation. The v0.5 HTML is a functional/visual reference, not the production architecture. Keep the approved task-first Home Hub, not a corporate dashboard. Do not copy prototype defects or silently remove features. Never force QR labels, account registration, exhaustive categorization, or full-house setup.
+
+## Implementation
+- Start with an audit and a feature parity/migration matrix. Build Ionic React + TypeScript + Vite, Dexie/IndexedDB, Ionicons, i18next and PWA tooling, using mutually compatible supported versions. Pin dependencies and commit lockfile. If dependency install fails, report it rather than misrepresenting a fallback as Ionic.
+- Use domain services and repository interfaces; no database writes directly in page components. Atomic stock events and projections; stable UUIDs and explicit schema migrations. Preserve user data and validate legacy imports before committing.
+- App shell: fixed responsibility header/content/navigation, independently scrollable content, stable full-screen search on mobile, desktop adaptive layout, explicit overlay and keyboard behavior. Use shared components and tokens, no ad hoc global overrides. See DESIGN_SYSTEM.md.
+- Implement local operation with zero cloud requests/account requirement first. Cloud backup, authenticated sync and sharing are future opt-in milestones; no fake sync or fake permission enforcement. Local profiles are attribution, not secure users.
+- GitHub Pages target: repository path base (confirm repo name), static SPA routing compatible with Pages (hash routing is acceptable), scoped manifest/service worker, no secrets in frontend or repo. Keep all personal data out of source, logs and artifacts. New households start with empty inventory and locations. Keep sample records, demo modes, and seed data out of the app and production build. Fixtures may exist only in tests. The archived v0.5 prototype remains a development reference.
+- No automatic deployment until target repository and Pages settings are confirmed. Do not create paid cloud resources or change external settings without authorization.
+- Run typecheck, lint, unit/integration/E2E tests and production build. Document results, actual gaps and real-device checks separately. Do not mark untested behavior as verified. No visual redesign beyond approved direction without user review.
