@@ -33,7 +33,7 @@ test('empty inventory, nested location, stock use, search and offline reload', a
   await page.getByRole('button', { name: /^Upper shelf/ }).click();
   await page.getByRole('button', { name: 'Add item here' }).click();
   await page.getByLabel('Item name').fill('Tea');
-  await page.getByLabel('Quantity').fill('3');
+  await page.getByLabel('Quantity', { exact: true }).fill('3');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Search items or spaces' }).click();
@@ -49,6 +49,11 @@ test('empty inventory, nested location, stock use, search and offline reload', a
   await page.getByRole('button', { name: 'Move item' }).click();
   await page.getByRole('button', { name: 'Tea 2 in stock' }).click();
   await page.getByRole('button', { name: 'Choose a destination' }).click();
+  await page.getByLabel('Find a location').fill('O001');
+  await expect(page.getByRole('button', { name: /Kitchen Kitchen/ })).toBeVisible();
+  await page.getByLabel('Find a location').press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Move stock' })).toBeVisible();
+  await page.getByLabel('Find a location').clear();
   await page.getByRole('button', { name: 'Select Unassigned' }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'Add item' }).click();
@@ -66,7 +71,10 @@ test('empty inventory, nested location, stock use, search and offline reload', a
   await page.reload();
   await expect(page.getByRole('heading', { name: 'My home' })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Items' }).click();
-  await expect(page.getByRole('button', { name: 'Tea 3 in stock' })).toBeVisible();
+  await page.getByRole('button', { name: 'Out of stock', exact: true }).click();
+  await expect(page.getByText('No matching items.')).toBeVisible();
+  await page.getByRole('button', { name: 'Unassigned', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Tea.*3 in stock/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
@@ -104,7 +112,9 @@ test('reference page order and controls work on a narrow screen', async ({ page 
   await tabs.getByRole('button', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Add item' }).click();
   await page.getByLabel('Item name').fill('Test item');
-  await page.getByLabel('Expiry date').fill('2000-01-01');
+  await page.getByText('Expiry and shelf life', { exact: true }).click();
+  await page.getByLabel('Expiry mode').selectOption('specific');
+  await page.getByLabel('Expiry date', { exact: true }).fill('2000-01-01');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'View all' }).click();
   await page.getByRole('button', { name: 'Past date', exact: true }).click();
@@ -120,4 +130,126 @@ test('reference page order and controls work on a narrow screen', async ({ page 
   await tabs.getByRole('button', { name: 'Spaces' }).click();
   await expect(page.getByRole('button', { name: /客廳.*0 subspaces/ })).toBeVisible();
   await expect(page.getByText('S001')).toHaveCount(0);
+});
+
+test('moving a location keeps its descendants and new path on mobile', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Spaces' }).click();
+  const addLocation = async (name: string) => {
+    await page.getByRole('button', { name: 'Add location' }).click();
+    await page.getByLabel('Location name').fill(name);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+  };
+  await addLocation('Storage');
+  await addLocation('Tool box');
+  await page.getByRole('button', { name: /^Tool box/ }).click();
+  await addLocation('Inside tray');
+  await page.getByRole('button', { name: 'Edit location' }).click();
+  const form = page.getByRole('dialog', { name: 'Edit location' });
+  await form.getByLabel('Location name').fill('Portable tools');
+  await form.getByRole('button', { name: 'My home (Root)', exact: true }).click();
+  await form.getByLabel('Find a location').fill('Inside tray');
+  await expect(form.getByText('No matching spaces.')).toBeVisible();
+  await form.getByLabel('Find a location').fill('Storage');
+  await form.getByRole('button', { name: /^Storage/ }).click();
+  await form.getByRole('button', { name: 'Select this space' }).click();
+  await form.getByLabel('Movable container').check();
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Portable tools' })).toBeVisible();
+  const path = page.getByRole('navigation', { name: 'Space path' });
+  await expect(path.getByRole('button', { name: 'Storage' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Inside tray/ })).toBeVisible();
+});
+
+test('item form keeps the stock unit and recalculates shelf life on restock', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add item' }).click();
+  await page.getByLabel('Item name').fill('Test yogurt');
+  await page.getByLabel('Category').selectOption('Food');
+  await page.getByRole('button', { name: 'Increase quantity', exact: true }).click();
+  await page.getByText('Expiry and shelf life', { exact: true }).click();
+  await page.getByLabel('Expiry mode').selectOption('estimate');
+  await page.getByLabel('Acquired on').fill('2027-01-31');
+  await page.getByLabel('Period').selectOption('months');
+  await page.getByText('Other item details', { exact: true }).click();
+  await page.getByLabel('Unit', { exact: true }).fill('bottles');
+  await page.getByLabel('Alias').fill('Test drink');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Items' }).click();
+  await page.getByLabel('Category').selectOption('Food');
+  await page.getByRole('searchbox').fill('Test drink');
+  await page.getByRole('button', { name: /Test yogurt.*2 bottles in stock/ }).click();
+  await expect(page.getByText('Estimated date 2027-02-28')).toBeVisible();
+  await page.getByRole('button', { name: 'Restock', exact: true }).click();
+  await expect(page.getByText('Food · bottles')).toBeVisible();
+  await expect(page.getByLabel('Period')).toHaveValue('months');
+  await page.getByLabel('Acquired on').fill('2027-03-31');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: /Test yogurt.*3 bottles in stock/ }).click();
+  await expect(page.getByText('Estimated date 2027-04-30')).toBeVisible();
+  await expect(page.getByText('Estimated date 2027-02-28')).toBeVisible();
+});
+
+test('bulk-add validates all rows, then saves a new item and restocks a match', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add item' }).click();
+  await page.getByLabel('Item name').fill('Bulk Existing');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Items' }).click();
+  await page.getByRole('button', { name: 'Bulk add' }).click();
+  const form = page.getByRole('dialog', { name: 'Bulk add' });
+  await form.getByRole('group', { name: 'Item 1' }).getByLabel('Item name').fill('Bulk New');
+  await form.getByRole('button', { name: 'Add row' }).click();
+  const second = form.getByRole('group', { name: 'Item 2' });
+  await second.getByLabel('Item name').fill('Bulk Existing');
+  await second.getByLabel('Quantity', { exact: true }).fill('0');
+  await form.getByRole('button', { name: 'Review batch' }).click();
+  await expect(second.getByLabel('Quantity', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+  await expect(second.getByLabel('Duplicate decision')).toHaveAttribute('aria-invalid', 'true');
+  await expect(form.getByRole('alert')).toContainText('Nothing has been saved.');
+  await second.getByLabel('Quantity', { exact: true }).fill('3');
+  await second.getByLabel('Duplicate decision').selectOption({ label: 'Restock Bulk Existing · General' });
+  await form.getByRole('button', { name: 'Review batch' }).click();
+  await expect(form.getByRole('status')).toContainText('1 new · 1 restock');
+  await form.getByRole('button', { name: 'Save batch' }).click();
+  await expect(page.getByRole('button', { name: /Bulk Existing.*4 in stock/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Bulk New.*1 in stock/ })).toBeVisible();
+});
+
+test('search keeps input position and restores the result scroll after details', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('heading', { name: 'My home' }).waitFor();
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('homestock-local');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const transaction = db.transaction('items', 'readwrite');
+      const items = transaction.objectStore('items');
+      for (let n = 1; n <= 35; n++) {
+        items.add({ id: `scroll-${String(n).padStart(2, '0')}`, name: `Scroll item ${n}`, minimum: 0 });
+      }
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onerror = () => { db.close(); reject(transaction.error); };
+    };
+  }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Search items or spaces' }).click();
+  const search = page.getByRole('searchbox');
+  const top = (await search.boundingBox())!.y;
+  await search.fill('nonsense');
+  await expect(page.getByText('No matching items.')).toBeVisible();
+  expect((await search.boundingBox())!.y).toBe(top);
+  await search.fill('Scroll item');
+  await page.getByRole('dialog').getByRole('button', { name: 'Items', exact: true }).click();
+  const row = page.getByRole('button', { name: 'Scroll item 24 0 in stock' });
+  await row.scrollIntoViewIfNeeded();
+  const results = page.locator('.quick-results');
+  const scrollTop = await results.evaluate((element) => element.scrollTop);
+  expect(scrollTop).toBeGreaterThan(0);
+  await row.click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(search).toHaveValue('Scroll item');
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Items', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => results.evaluate((element) => element.scrollTop)).toBe(scrollTop);
 });

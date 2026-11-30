@@ -112,3 +112,22 @@ dialog[open]:has(.location-form) { display: flex; flex-direction: column; height
   dialog:has(.location-form) { width: 100%; max-width: none; border-radius: 14px 14px 0 0; margin: auto 0 0; }
 }
 @media (max-width: 350px) { .brand span { font-size: .78em; } }
+.space-details { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.space-details > div { display: grid; gap: 2px; }
+.space-details p { width: 100%; margin: 0; }
+.location-fields .check-row { display: flex; align-items: center; gap: 8px; }
+.location-fields .check-row input { width: 20px; min-height: 20px; margin: 0; accent-color: var(--green); }
+.location-fields textarea { box-sizing: border-box; width: 100%; min-height: 70px; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.quantity-step, .shelf-duration { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+.quantity-step input { text-align: center; }
+.shelf-duration { grid-template-columns: 1fr 1fr; }
+.item-summary { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+.item-summary button { flex-shrink: 0; }
+dialog textarea { box-sizing: border-box; width: 100%; min-height: 70px; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.quantity-field { margin-bottom: 12px; }
+.quantity-field label { margin-bottom: 6px; }
+.quantity-step input { box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; }
+.bulk-row { min-width: 0; border: 1px solid var(--line); border-radius: 9px; margin: 10px 0; padding: 8px 12px; }
+.bulk-row legend { color: var(--muted); }
+.bulk-row [aria-invalid="true"] { border-color: #9c2121; }
+.bulk-row .error { margin: 4px 0 8px; }
