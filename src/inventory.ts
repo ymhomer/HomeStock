@@ -174,13 +174,17 @@ export function createInventory(name = 'homestock-local') {
   };
 }
 
-export function spacePath(spaces: Space[], id: string | null): string {
-  const names: string[] = [];
+export function spaceTrail(spaces: Space[], id: string | null): Space[] {
+  const trail: Space[] = [];
   while (id !== null) {
     const space = spaces.find((candidate) => candidate.id === id);
     if (!space) break;
-    names.unshift(space.name);
+    trail.unshift(space);
     id = space.parent;
   }
-  return names.join(' / ') || 'Unassigned';
+  return trail;
+}
+
+export function spacePath(spaces: Space[], id: string | null): string {
+  return spaceTrail(spaces, id).map((space) => space.name).join(' / ') || 'Unassigned';
 }

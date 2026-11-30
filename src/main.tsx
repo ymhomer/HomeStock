@@ -3,7 +3,7 @@ import { addOutline, cubeOutline, homeOutline, layersOutline, listOutline, searc
 import { liveQuery } from 'dexie';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { backupText, createInventory, readBackup, spacePath, type Inventory, type Item, type Lot } from './inventory';
+import { backupText, createInventory, readBackup, spacePath, spaceTrail, type Inventory, type Item, type Lot } from './inventory';
 import '@ionic/react/css/core.css';
 import './style.css';
 
@@ -140,9 +140,13 @@ function App() {
     <h1>HomeStock</h1><p role="status">{loadError ? `Could not open local inventory. ${loadError}` : 'Opening inventory…'}</p>
   </main></IonContent></IonApp>;
 
-  const total = (item: Item) => data.lots.filter((lot) => lot.item === item.id).reduce((sum, lot) => sum + lot.quantity, 0);
+  const total = (item: Item, location?: string | null) => data.lots
+    .filter((lot) => lot.item === item.id && (location === undefined || lot.space === location))
+    .reduce((sum, lot) => sum + lot.quantity, 0);
   const childSpaces = data.spaces.filter((candidate) => candidate.parent === space);
   const currentSpace = data.spaces.find((candidate) => candidate.id === space);
+  const trail = spaceTrail(data.spaces, space);
+  const itemsHere = data.items.filter((item) => total(item, space) > 0);
   const normalized = query.trim().toLowerCase();
   const matchingItems = data.items.filter((item) => !normalized || item.name.toLowerCase().includes(normalized) ||
     data.lots.some((lot) => lot.item === item.id && spacePath(data.spaces, lot.space).toLowerCase().includes(normalized)));
@@ -153,9 +157,9 @@ function App() {
   const expiry = data.lots.filter((lot) => lot.expiry && lot.expiry <= localDate(nextWeek))
     .sort((a, b) => a.expiry.localeCompare(b.expiry));
   const low = data.items.filter((item) => item.minimum > 0 && total(item) <= item.minimum);
-  const itemRows = (items: Item[]) => <ul className="rows">{items.map((item) =>
+  const itemRows = (items: Item[], location?: string | null) => <ul className="rows">{items.map((item) =>
     <li key={item.id}><button className="row" onClick={() => open({ kind: 'item', item })}>
-      <span>{item.name}</span><span className="meta">{total(item)} in stock</span>
+      <span>{item.name}</span><span className="meta">{total(item, location)} in stock</span>
     </button></li>)}</ul>;
   const showSpace = (id: string | null) => { setSpace(id); showPage('Spaces'); };
 
@@ -163,9 +167,19 @@ function App() {
     <header className="shell-header"><button className="brand" onClick={() => showPage('Home')}>HomeStock</button>
       <button className="icon-button" aria-label="Settings" onClick={() => showPage('Settings')}><IonIcon icon={settingsOutline} aria-hidden="true" /></button>
     </header>
-    <IonContent key={page}>
+    <IonContent key={page === 'Spaces' ? space ?? page : page}>
       <main className="page">
-        <h1>{page === 'Home' ? 'Home inventory' : page}</h1>
+        {page === 'Spaces' && currentSpace && <nav className="breadcrumbs" aria-label="Space path">
+          <ol>
+            <li><button className="quiet" onClick={() => showSpace(null)}>All spaces</button></li>
+            {trail.map((entry) => <li key={entry.id}>
+              <span aria-hidden="true">›</span>
+              {entry.id === space ? <span aria-current="page">{entry.name}</span>
+                : <button className="quiet" onClick={() => showSpace(entry.id)}>{entry.name}</button>}
+            </li>)}
+          </ol>
+        </nav>}
+        <h1>{page === 'Home' ? 'Home inventory' : page === 'Spaces' ? currentSpace?.name ?? 'All spaces' : page}</h1>
         {notice && <p className="notice" role="status">{notice}</p>}
         {(page === 'Home' || page === 'Items') && <>
           <search className="search"><IonIcon icon={searchOutline} aria-hidden="true" />
@@ -193,16 +207,25 @@ function App() {
           </section>}
         </>}
         {page === 'Spaces' && <>
-          {currentSpace && <><button className="quiet" onClick={() => showSpace(currentSpace.parent)}>Back to parent</button>
-            <h2>{spacePath(data.spaces, currentSpace.id)}</h2></>}
-          <div className="actions">
-            <button className="primary" onClick={() => open({ kind: 'space', parent: space })}>Add space</button>
-            {currentSpace && <button onClick={() => open({ kind: 'add', space })}>Add item here</button>}
+          <div className="actions space-actions">
+            {currentSpace && <button className="primary" onClick={() => open({ kind: 'add', space })}>Add item here</button>}
+            <button className={currentSpace ? undefined : 'primary'} onClick={() => open({ kind: 'space', parent: space })}>
+              {currentSpace ? 'Add subspace' : 'Add space'}
+            </button>
           </div>
-          {childSpaces.length === 0 && <p className="empty">{space === null ? 'No spaces yet.' : 'No nested spaces.'}</p>}
-          <ul className="rows">{childSpaces.map((entry) => <li key={entry.id}><button className="row" onClick={() => showSpace(entry.id)}>{entry.name}<span aria-hidden="true">›</span></button></li>)}</ul>
-          <h2>{currentSpace ? 'Items here' : 'Unassigned items'}</h2>
-          {itemRows(data.items.filter((item) => data.lots.some((lot) => lot.item === item.id && lot.space === space)))}
+          <section aria-labelledby="space-children">
+            <h2 id="space-children">{currentSpace ? 'Subspaces' : 'Top-level spaces'}</h2>
+            {childSpaces.length === 0
+              ? <p className="empty">{currentSpace ? 'No subspaces here yet.' : 'No spaces yet. Add your first room or storage area.'}</p>
+              : <ul className="rows">{childSpaces.map((entry) => <li key={entry.id}>
+                <button className="row" onClick={() => showSpace(entry.id)}><span>{entry.name}</span><span aria-hidden="true">›</span></button>
+              </li>)}</ul>}
+          </section>
+          <section aria-labelledby="space-items">
+            <h2 id="space-items">{currentSpace ? 'Items in this space' : 'Unassigned items'}</h2>
+            {itemsHere.length > 0 ? itemRows(itemsHere, space)
+              : <p className="empty">{currentSpace ? 'No items stored directly here.' : 'No unassigned items.'}</p>}
+          </section>
         </>}
         {page === 'Activity' && (data.entries.length ? <ul className="rows">{data.entries.map((entry) =>
           <li className="log" key={entry.id}><strong>{entry.action} {entry.quantity} × {entry.name}</strong>
@@ -224,12 +247,12 @@ function App() {
         </section>}
       </main>
     </IonContent>
-    <nav aria-label="Main navigation">{tabs.map(([name, icon]) =>
-      <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => showPage(name)}>
+    <nav className="tab-bar" aria-label="Main navigation">{tabs.map(([name, icon]) =>
+      <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => name === 'Spaces' ? showSpace(null) : showPage(name)}>
         <IonIcon icon={icon} aria-hidden="true" />{name}</button>)}</nav>
     {panel && <Dialog key={panel.kind} title={panel.kind === 'item' ? panel.item.name
       : panel.kind === 'add' ? (panel.item ? `Restock ${panel.item.name}` : 'Add item')
-      : panel.kind === 'space' ? 'Add space' : panel.kind === 'restore' ? 'Restore backup'
+      : panel.kind === 'space' ? (panel.parent === null ? 'Add space' : 'Add subspace') : panel.kind === 'restore' ? 'Restore backup'
       : panel.action === 'Moved' ? 'Move stock' : 'Use stock'} onClose={close}>
       {panel.kind === 'item' ? <>
         <div className="actions"><button className="primary" onClick={() => open({ kind: 'add', item: panel.item, space: null })}>Restock</button></div>
@@ -251,7 +274,10 @@ function App() {
           <label>Expiry date<input name="expiry" type="date" /></label>
           {!panel.item && <details><summary>More options</summary><label>Low-stock threshold<input name="minimum" type="number" min={0} step={1} defaultValue={0} /></label></details>}
         </>}
-        {panel.kind === 'space' && <label>Space name<input name="name" required maxLength={120} /></label>}
+        {panel.kind === 'space' && <>
+          <p className="form-context">{panel.parent === null ? 'Location: Top level' : `Inside: ${spacePath(data.spaces, panel.parent)}`}</p>
+          <label>Space name<input name="name" required maxLength={120} /></label>
+        </>}
         {panel.kind === 'change' && <>
           <label>Quantity<input name="quantity" type="number" inputMode="numeric" min={1} max={panel.lot.quantity} step={1} defaultValue={1} required /></label>
           {panel.action === 'Moved' && <SpacePicker spaces={data.spaces} initial={panel.lot.space} excluded={panel.lot.space} />}
