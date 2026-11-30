@@ -13,10 +13,13 @@ const tabs = [
   ['Home', homeOutline], ['Items', cubeOutline], ['Spaces', layersOutline], ['Activity', listOutline],
 ] as const;
 type Page = typeof tabs[number][0] | 'Settings';
+type QuickMode = 'search' | 'Used' | 'Moved';
 type Panel =
+  | { kind: 'quick'; mode: QuickMode }
+  | { kind: 'batch'; item: Item; action: 'Used' | 'Moved' }
   | { kind: 'add'; space: string | null; item?: Item }
   | { kind: 'space'; parent: string | null }
-  | { kind: 'item'; item: Item }
+  | { kind: 'item'; item: Item; location?: string | null }
   | { kind: 'change'; lot: Lot; action: 'Used' | 'Moved' }
   | { kind: 'restore'; text: string; data: Inventory };
 
@@ -35,17 +38,18 @@ function localDate(date: Date) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Dialog({ title, onClose, canGoBack, children }: { title: string; onClose: () => void; canGoBack: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-dialog-focus]')?.focus();
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className="dialog-head">
       <h2 id="dialog-title">{title}</h2>
-      <button type="button" className="quiet" onClick={onClose}>Close</button>
+      <button type="button" className="quiet" onClick={onClose}>{canGoBack ? 'Back' : 'Close'}</button>
     </header>
     {children}
   </dialog>;
@@ -83,6 +87,10 @@ function App() {
   const [space, setSpace] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState<Panel>();
+  const [previousPanels, setPreviousPanels] = useState<Panel[]>([]);
+  const [quickQuery, setQuickQuery] = useState('');
+  const [quickFilter, setQuickFilter] = useState<'All' | 'Items' | 'Spaces'>('All');
+  const [itemName, setItemName] = useState('');
   const [notice, setNotice] = useState('');
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,9 +100,29 @@ function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  const open = (value: Panel) => { setFormError(''); setPanel(value); };
+  const open = (value: Panel) => {
+    setFormError('');
+    setPreviousPanels([]);
+    if (value.kind === 'add') setItemName('');
+    setPanel(value);
+  };
+  const drill = (value: Panel) => {
+    if (panel) setPreviousPanels([...previousPanels, panel]);
+    setFormError('');
+    setPanel(value);
+  };
+  const startQuick = (mode: QuickMode) => {
+    setQuickQuery('');
+    setQuickFilter('All');
+    open({ kind: 'quick', mode });
+  };
   const showPage = (value: Page) => { setNotice(''); setPage(value); };
-  const close = () => { if (!saving.current) setPanel(undefined); };
+  const close = () => {
+    if (saving.current) return;
+    setFormError('');
+    setPanel(previousPanels.at(-1));
+    setPreviousPanels(previousPanels.slice(0, -1));
+  };
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,6 +144,7 @@ function App() {
         setSpace(null);
       }
       setNotice(panel.kind === 'restore' ? 'Backup restored. Your previous inventory is available in Settings.' : 'Saved.');
+      setPreviousPanels([]);
       setPanel(undefined);
     } catch (error) {
       setFormError(errorText(error));
@@ -147,10 +176,15 @@ function App() {
   const currentSpace = data.spaces.find((candidate) => candidate.id === space);
   const trail = spaceTrail(data.spaces, space);
   const itemsHere = data.items.filter((item) => total(item, space) > 0);
-  const normalized = query.trim().toLowerCase();
-  const matchingItems = data.items.filter((item) => !normalized || item.name.toLowerCase().includes(normalized) ||
-    data.lots.some((lot) => lot.item === item.id && spacePath(data.spaces, lot.space).toLowerCase().includes(normalized)));
-  const matchingSpaces = data.spaces.filter((candidate) => spacePath(data.spaces, candidate.id).toLowerCase().includes(normalized));
+  const matchesItem = (item: Item, q: string) => !q || item.name.toLowerCase().includes(q) ||
+    data.lots.some((lot) => lot.item === item.id && spacePath(data.spaces, lot.space).toLowerCase().includes(q));
+  const matchingItems = data.items.filter((item) => matchesItem(item, query.trim().toLowerCase()));
+  const quickTerm = quickQuery.trim().toLowerCase();
+  const quickItems = data.items.filter((item) => matchesItem(item, quickTerm) &&
+    (panel?.kind !== 'quick' || panel.mode === 'search' || total(item) > 0));
+  const quickSpaces = data.spaces.filter((entry) => spacePath(data.spaces, entry.id).toLowerCase().includes(quickTerm));
+  const exactMatches = itemName.trim() ? data.items.filter((item) =>
+    item.name.toLowerCase() === itemName.trim().toLowerCase()) : [];
   const today = localDate(new Date());
   const nextWeek = new Date();
   nextWeek.setDate(nextWeek.getDate() + 7);
@@ -158,10 +192,17 @@ function App() {
     .sort((a, b) => a.expiry.localeCompare(b.expiry));
   const low = data.items.filter((item) => item.minimum > 0 && total(item) <= item.minimum);
   const itemRows = (items: Item[], location?: string | null) => <ul className="rows">{items.map((item) =>
-    <li key={item.id}><button className="row" onClick={() => open({ kind: 'item', item })}>
+    <li key={item.id}><button className="row" onClick={() => open({ kind: 'item', item, location })}>
       <span>{item.name}</span><span className="meta">{total(item, location)} in stock</span>
     </button></li>)}</ul>;
   const showSpace = (id: string | null) => { setSpace(id); showPage('Spaces'); };
+
+  const chooseQuickItem = (item: Item, mode: QuickMode) => {
+    if (mode === 'search') { drill({ kind: 'item', item }); return; }
+    const lots = data.lots.filter((lot) => lot.item === item.id);
+    if (lots.length === 1) drill({ kind: 'change', lot: lots[0], action: mode });
+    else drill({ kind: 'batch', item, action: mode });
+  };
 
   return <IonApp>
     <header className="shell-header"><button className="brand" onClick={() => showPage('Home')}>HomeStock</button>
@@ -181,30 +222,38 @@ function App() {
         </nav>}
         <h1>{page === 'Home' ? 'Home inventory' : page === 'Spaces' ? currentSpace?.name ?? 'All spaces' : page}</h1>
         {notice && <p className="notice" role="status">{notice}</p>}
-        {(page === 'Home' || page === 'Items') && <>
-          <search className="search"><IonIcon icon={searchOutline} aria-hidden="true" />
-            <input type="search" aria-label="Search items or spaces" placeholder="Search items or spaces" value={query} onChange={(event) => setQuery(event.target.value)} />
-          </search>
-          <div className="actions"><button className="primary" onClick={() => open({ kind: 'add', space: null })}>
-            <IonIcon icon={addOutline} aria-hidden="true" /> Add item</button>
-            {page === 'Home' && <button onClick={() => showSpace(null)}>Browse spaces</button>}</div>
-          {(page === 'Items' || normalized) && <section>
-            {matchingItems.length ? itemRows(matchingItems) : <p className="empty">{normalized ? 'No matching items.' : 'No items yet.'}</p>}
-            {normalized && matchingSpaces.length > 0 && <><h2>Spaces</h2>
-              <ul className="rows">{matchingSpaces.map((entry) => <li key={entry.id}>
-                <button className="row" onClick={() => showSpace(entry.id)}>{spacePath(data.spaces, entry.id)}</button>
-              </li>)}</ul></>}
-          </section>}
-          {page === 'Home' && !normalized && <section><h2>Needs attention</h2>
-            {!low.length && !expiry.length && <p className="empty">{data.items.length ? 'Nothing needs attention.' : 'No items yet. Add an item or import a backup in Settings.'}</p>}
-            {low.length > 0 && <><h3>Low stock</h3>{itemRows(low)}</>}
+        {page === 'Home' && <>
+          <button className="home-search" onClick={() => startQuick('search')}>
+            <IonIcon icon={searchOutline} aria-hidden="true" /> Search items or spaces
+          </button>
+          <div className="actions" aria-label="Inventory actions">
+            <button className="primary" onClick={() => open({ kind: 'add', space: null })}>
+              <IonIcon icon={addOutline} aria-hidden="true" /> Add item</button>
+            <button onClick={() => startQuick('Used')}>Use / remove</button>
+            <button onClick={() => startQuick('Moved')}>Move item</button>
+          </div>
+          <section><h2>Needs attention</h2>
+            {!low.length && !expiry.length && <p className="empty">{data.items.length ? 'Nothing needs attention.' : 'No items yet.'}</p>}
+            {low.length > 0 && <><h3>Restock needed</h3>{itemRows(low)}</>}
             {expiry.length > 0 && <><h3>Expired or due within 7 days</h3><ul className="rows">{expiry.map((lot) => {
               const item = data.items.find((candidate) => candidate.id === lot.item)!;
               return <li key={lot.id}><button className="row" onClick={() => open({ kind: 'item', item })}>
                 <span>{item.name}</span><span className="meta">{lot.expiry < today ? 'Expired ' : 'Due '}{lot.expiry}</span>
               </button></li>;
             })}</ul></>}
-          </section>}
+          </section>
+          <section><h2>Spaces</h2>
+            {data.spaces.length > 0 && <ul className="rows">{data.spaces.filter((entry) => entry.parent === null).slice(0, 6).map((entry) =>
+              <li key={entry.id}><button className="row" onClick={() => showSpace(entry.id)}>{entry.name}</button></li>)}</ul>}
+            <div className="actions"><button onClick={() => showSpace(null)}>Browse spaces</button></div>
+          </section>
+        </>}
+        {page === 'Items' && <>
+          <search className="search"><IonIcon icon={searchOutline} aria-hidden="true" />
+            <input type="search" aria-label="Filter items" placeholder="Filter items" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </search>
+          <div className="actions"><button className="primary" onClick={() => open({ kind: 'add', space: null })}>Add item</button></div>
+          {matchingItems.length ? itemRows(matchingItems) : <p className="empty">{query.trim() ? 'No matching items.' : 'No items yet.'}</p>}
         </>}
         {page === 'Spaces' && <>
           <div className="actions space-actions">
@@ -250,25 +299,67 @@ function App() {
     <nav className="tab-bar" aria-label="Main navigation">{tabs.map(([name, icon]) =>
       <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => name === 'Spaces' ? showSpace(null) : showPage(name)}>
         <IonIcon icon={icon} aria-hidden="true" />{name}</button>)}</nav>
-    {panel && <Dialog key={panel.kind} title={panel.kind === 'item' ? panel.item.name
+    {panel && <Dialog key={panel.kind} title={panel.kind === 'quick'
+      ? panel.mode === 'search' ? 'Search' : panel.mode === 'Used' ? 'Use / remove' : 'Move item'
+      : panel.kind === 'batch' ? 'Choose a stock batch'
+      : panel.kind === 'item' ? panel.item.name
       : panel.kind === 'add' ? (panel.item ? `Restock ${panel.item.name}` : 'Add item')
-      : panel.kind === 'space' ? (panel.parent === null ? 'Add space' : 'Add subspace') : panel.kind === 'restore' ? 'Restore backup'
-      : panel.action === 'Moved' ? 'Move stock' : 'Use stock'} onClose={close}>
-      {panel.kind === 'item' ? <>
-        <div className="actions"><button className="primary" onClick={() => open({ kind: 'add', item: panel.item, space: null })}>Restock</button></div>
-        <ul className="rows batches">{data.lots.filter((lot) => lot.item === panel.item.id).map((lot) =>
+      : panel.kind === 'space' ? (panel.parent === null ? 'Add space' : 'Add subspace')
+      : panel.kind === 'restore' ? 'Restore backup'
+      : panel.action === 'Moved' ? 'Move stock' : 'Use stock'} onClose={close} canGoBack={previousPanels.length > 0}>
+      {panel.kind === 'quick' ? <div className="quick-panel">
+        <search className="search">
+          <input type="search" name="query" data-dialog-focus aria-label="Search items or spaces"
+            placeholder={panel.mode === 'search' ? 'Find items or spaces' : 'Find items in stock'}
+            value={quickQuery} onChange={(event) => setQuickQuery(event.target.value)} />
+        </search>
+        {panel.mode === 'search' && <div className="actions" aria-label="Search scope">
+          {(['All', 'Items', 'Spaces'] as const).map((filter) =>
+            <button key={filter} aria-pressed={quickFilter === filter} onClick={() => setQuickFilter(filter)}>{filter}</button>)}
+        </div>}
+        <div className="quick-results">
+          {(panel.mode !== 'search' || quickFilter !== 'Spaces') && <>
+            <h3>Items</h3>
+            {quickItems.length === 0 ? <p className="empty">{quickTerm ? 'No matching items.' : 'No items available.'}</p>
+              : <ul className="rows">{quickItems.map((item) =>
+                <li key={item.id}><button className="row" onClick={() => chooseQuickItem(item, panel.mode)}>
+                  <span>{item.name}</span><span className="meta">{total(item)} in stock</span></button></li>)}</ul>}
+          </>}
+          {panel.mode === 'search' && quickFilter !== 'Items' && <>
+            <h3>Spaces</h3>
+            {quickSpaces.length === 0 ? <p className="empty">{quickTerm ? 'No matching spaces.' : 'No spaces yet.'}</p>
+              : <ul className="rows">{quickSpaces.map((entry) =>
+                <li key={entry.id}><button className="row" onClick={() => { close(); showSpace(entry.id); }}>
+                  {spacePath(data.spaces, entry.id)}</button></li>)}</ul>}
+          </>}
+        </div>
+      </div> : panel.kind === 'batch' ? <>
+        <p className="form-context">{panel.item.name}</p>
+        <ul className="rows">{data.lots.filter((lot) => lot.item === panel.item.id)
+          .sort((a, b) => (a.expiry || '9999').localeCompare(b.expiry || '9999')).map((lot) =>
+            <li key={lot.id}><button className="row" onClick={() => drill({ kind: 'change', lot, action: panel.action })}>
+              <span>{spacePath(data.spaces, lot.space)}</span><span className="meta">{lot.quantity} in stock{lot.expiry ? ` · ${lot.expiry}` : ''}</span>
+            </button></li>)}</ul>
+      </> : panel.kind === 'item' ? <>
+        <div className="actions"><button className="primary" onClick={() => drill({ kind: 'add', item: panel.item, space: panel.location ?? null })}>Restock</button></div>
+        <ul className="rows batches">{data.lots.filter((lot) => lot.item === panel.item.id && (panel.location === undefined || lot.space === panel.location)).map((lot) =>
           <li className="batch" key={lot.id}>
             <strong>{lot.quantity} · {spacePath(data.spaces, lot.space)}</strong>
             <span className="meta">{lot.expiry ? `Due ${lot.expiry}` : 'No expiry date recorded'}</span>
             <div className="actions">
-              <button onClick={() => open({ kind: 'change', lot, action: 'Used' })}>Use</button>
-              <button onClick={() => open({ kind: 'change', lot, action: 'Moved' })}>Move</button>
+              <button onClick={() => drill({ kind: 'change', lot, action: 'Used' })}>Use</button>
+              <button onClick={() => drill({ kind: 'change', lot, action: 'Moved' })}>Move</button>
             </div>
           </li>)}</ul>
-        {total(panel.item) === 0 && <p className="empty">No stock in this item.</p>}
+        {total(panel.item, panel.location) === 0 && <p className="empty">No stock in this item.</p>}
       </> : <form aria-labelledby="dialog-title" onSubmit={save}>
         {panel.kind === 'add' && <>
-          {!panel.item && <label>Item name<input name="name" required maxLength={120} /></label>}
+          {!panel.item && <label>Item name<input name="name" required maxLength={120} value={itemName} onChange={(event) => setItemName(event.target.value)} /></label>}
+          {!panel.item && exactMatches.length > 0 && <div className="existing-item">
+            <p>Already in your inventory. Restock an existing item or save another item below.</p>
+            {exactMatches.map((item) => <button type="button" key={item.id} onClick={() => drill({ ...panel, item })}>
+              Restock {item.name}</button>)}
+          </div>}
           <label>Quantity<input name="quantity" type="number" inputMode="numeric" min={1} step={1} defaultValue={1} required /></label>
           <SpacePicker spaces={data.spaces} initial={panel.space} />
           <label>Expiry date<input name="expiry" type="date" /></label>
@@ -284,7 +375,7 @@ function App() {
         </>}
         {panel.kind === 'restore' && <p>Replace this browser’s inventory with {panel.data.items.length} items, {panel.data.spaces.length} spaces, and {panel.data.lots.length} stock batches? A backup of the current inventory will be saved on this device.</p>}
         {formError && <p role="alert" className="error">{formError}</p>}
-        <div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Saving…' : panel.kind === 'restore' ? 'Replace inventory' : 'Save'}</button></div>
+        <div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Saving…' : panel.kind === 'restore' ? 'Replace inventory' : panel.kind === 'add' && !panel.item && exactMatches.length > 0 ? 'Save as new item' : 'Save'}</button></div>
       </form>}
     </Dialog>}
   </IonApp>;
