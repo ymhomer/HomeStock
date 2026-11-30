@@ -1,6 +1,16 @@
 import Dexie, { type EntityTable } from 'dexie';
 
-export type Space = { id: string; name: string; parent: string | null };
+export const spaceTypes = ['Other', 'Room', 'Bedroom', 'Cabinet', 'Table', 'Drawer', 'Box', 'Shelf'] as const;
+export type SpaceType = typeof spaceTypes[number];
+export type Space = { id: string; name: string; parent: string | null; type?: SpaceType; code?: string };
+
+export function nextSpaceCode(siblings: Space[], type: SpaceType) {
+  const prefix = type[0];
+  const used = new Set(siblings.map((space) => space.code));
+  let number = 1;
+  while (used.has(prefix + String(number).padStart(3, '0'))) number++;
+  return prefix + String(number).padStart(3, '0');
+}
 export type Item = { id: string; name: string; minimum: number };
 export type Lot = { id: string; item: string; space: string | null; quantity: number; expiry: string };
 export type Entry = {
@@ -60,6 +70,10 @@ export function readBackup(text: string): Inventory {
   const parents = new Map<string, string | null>();
   for (const space of spaces) {
     if (!validName(space.name) || !location(space.parent)) throw new Error('Invalid space or parent.');
+    if (space.type !== undefined && !spaceTypes.includes(space.type)) throw new Error('Invalid location type.');
+    if (space.code !== undefined && (typeof space.code !== 'string' || !/^[A-Z][0-9]{3,}$/.test(space.code))) {
+      throw new Error('Invalid location code.');
+    }
     parents.set(space.id, space.parent);
   }
   for (const id of spaceIds) {
@@ -86,7 +100,8 @@ export function readBackup(text: string): Inventory {
         typeof entry.date !== 'string' || !Number.isFinite(Date.parse(entry.date))) throw new Error('Invalid activity record.');
   }
   return {
-    spaces: spaces.map(({ id, name, parent }) => ({ id, name, parent })),
+    spaces: spaces.map(({ id, name, parent, type, code }) =>
+      ({ id, name, parent, ...(type !== undefined ? { type } : {}), ...(code !== undefined ? { code } : {}) })),
     items: items.map(({ id, name, minimum }) => ({ id, name, minimum })),
     lots: lots.map(({ id, item, space, quantity, expiry }) => ({ id, item, space, quantity, expiry })),
     entries: entries.map(({ id, date, item, name, quantity, action, from, to }) =>
@@ -112,15 +127,16 @@ export function createInventory(name = 'homestock-local') {
       spaces: await db.spaces.toArray(), items: await db.items.toArray(), lots: await db.lots.toArray(),
       entries: await db.entries.orderBy('date').reverse().toArray(),
     })),
-    async addSpace(name: string, parent: string | null) {
+    async addSpace(name: string, parent: string | null, type: SpaceType = 'Other') {
       if (!validName(name)) throw new Error('Enter a space name.');
+      if (!spaceTypes.includes(type)) throw new Error('Choose a valid location type.');
       await db.transaction('rw', tables, async () => {
         await validateSpace(parent);
         const siblings = await db.spaces.filter((space) => space.parent === parent).toArray();
         if (siblings.some((space) => space.name.toLowerCase() === name.trim().toLowerCase())) {
           throw new Error('A space with that name already exists here.');
         }
-        await db.spaces.add({ id: crypto.randomUUID(), name: name.trim(), parent });
+        await db.spaces.add({ id: crypto.randomUUID(), name: name.trim(), parent, type, code: nextSpaceCode(siblings, type) });
       });
     },
     async acquire(itemId: string | null, name: string, minimum: number, quantity: number, space: string | null, expiry: string) {
