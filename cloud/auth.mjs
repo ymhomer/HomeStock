@@ -84,6 +84,7 @@ export async function handleAuth(request, env, ctx) {
 
   const action = new URL(request.url).pathname.slice('/auth/'.length)
   const db = env.DB
+  let stage = 'request'
   try {
     if (action === 'logout') {
       const token = sessionPattern.exec(request.headers.get('Authorization') || '')?.[1]
@@ -97,6 +98,7 @@ export async function handleAuth(request, env, ctx) {
     if (!loginPattern.test(login) || [...password].length < 15 || [...password].length > 128) {
       return json({ error: 'invalid_input' }, 400)
     }
+    stage = 'rate_limit'
     if (!(await limitAuth(request, db, action, login))) {
       headers['Retry-After'] = '900'
       return json({ error: 'try_later' }, 429)
@@ -107,7 +109,9 @@ export async function handleAuth(request, env, ctx) {
     ]).catch(() => {}))
 
     if (action === 'register') {
+      stage = 'password_derivation'
       const next = await credential(password)
+      stage = 'account_write'
       const identity = randomUUID()
       try {
         await db.batch([
@@ -158,7 +162,7 @@ export async function handleAuth(request, env, ctx) {
     if (written.meta.changes !== 1) return json({ error: 'invalid_credentials' }, 401)
     return json({ id: login, token, expiresAt })
   } catch {
-    return json({ error: 'unavailable' }, 503)
+    return json({ error: 'unavailable', stage }, 503)
   }
 }
 
