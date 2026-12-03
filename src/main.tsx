@@ -482,13 +482,13 @@ function App() {
         </>}
         {page === 'Items' && <>
           <div className="actions"><button onClick={() => open({ kind: 'bulk', space: null })}>Bulk add</button></div>
-          <div className="filters" aria-label="Stock filters">
-            {stockFilters.map((filter) => <button key={filter} type="button" aria-pressed={stockFilter === filter}
-              onClick={() => setStockFilter(filter)}>{filter}</button>)}
-          </div>
           <search className="search"><IonIcon icon={searchOutline} aria-hidden="true" />
             <input type="search" aria-label="Filter items" placeholder="Find items, places or codes" value={query} onChange={(event) => setQuery(event.target.value)} />
           </search>
+          <div className="filters" role="region" aria-label="Stock filters" tabIndex={0}>
+            {stockFilters.map((filter) => <button key={filter} type="button" aria-pressed={stockFilter === filter}
+              onClick={() => setStockFilter(filter)}>{filter}</button>)}
+          </div>
           <label>Category<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
             <option value="">All categories</option>{itemCategories.map((category) => <option key={category}>{category}</option>)}
           </select></label>
@@ -554,7 +554,7 @@ function App() {
           })}</ul> : <p className="empty">{activityFilter === 'All actions' ? 'No activity yet.' : 'No matching activity.'}</p>}
         </section>}
         {page === 'Needs attention' && <>
-          <div className="filters" aria-label="Reminder filters">
+          <div className="filters" role="region" aria-label="Reminder filters" tabIndex={0}>
             {attentionFilters.map((filter) => <button key={filter} aria-pressed={attentionFilter === filter} onClick={() => setAttentionFilter(filter)}>{filter}</button>)}
           </div>
           <ul className="rows">{attentionLots.map((lot) => {
