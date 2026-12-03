@@ -1,0 +1,27 @@
+name: HomeStock mobile layout
+
+on:
+  pull_request:
+  push:
+    branches: [homestock-mobile-layout]
+    paths: [.github/workflows/mobile-layout.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm exec -- playwright install --with-deps chromium --only-shell
+      - run: npm run test:e2e -- tests/e2e/mobile-layout.spec.ts
