@@ -1,9 +1,11 @@
 /* global URL, Response, TextDecoder */
-import { createHash, pbkdf2, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, pbkdf2, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { promisify } from 'node:util'
 
-const derive = promisify(pbkdf2)
+const deriveLegacy = promisify(pbkdf2)
+const deriveScrypt = promisify(scrypt)
+const scheme = 'scrypt-v1:'
 const iterations = 600_000
 const loginPattern = /^[a-z0-9][a-z0-9_-]{2,31}$/
 const recoveryPattern = /^[0-9a-f]{32}$/
@@ -11,7 +13,9 @@ const sessionPattern = /^Bearer ([a-f0-9]{64})$/
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 const random = bytes => randomBytes(bytes).toString('hex')
 const epoch = () => Math.floor(Date.now() / 1000)
-const passwordHash = (password, salt, cost) => derive(password, Buffer.from(salt, 'hex'), cost, 32, 'sha256')
+const passwordHash = (password, salt) => deriveScrypt(password, Buffer.from(salt, 'hex'), 32, {
+  N: 2 ** 14, r: 8, p: 5, maxmem: 32 * 1024 * 1024,
+})
 
 async function readPayload(request) {
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') || '') || !request.body) return null
@@ -60,7 +64,7 @@ async function limitAuth(request, db, action, login) {
 
 async function credential(password) {
   const salt = random(16)
-  const hash = (await passwordHash(password, salt, iterations)).toString('hex')
+  const hash = scheme + (await passwordHash(password, salt)).toString('hex')
   const recoveryCode = random(16)
   return { salt, hash, recoveryCode, recoveryHash: sha256(recoveryCode) }
 }
@@ -148,8 +152,13 @@ export async function handleAuth(request, env, ctx) {
     }
 
     const account = await db.prepare('SELECT * FROM hs_auth_accounts WHERE login_id = ?').bind(login).first()
-    const actual = await passwordHash(password, account?.password_salt || '0'.repeat(32), account?.password_iterations || iterations)
-    if (!account || !timingSafeEqual(actual, Buffer.from(account.password_hash, 'hex'))) {
+    const stored = account?.password_hash || scheme + '0'.repeat(64)
+    const salt = account?.password_salt || '0'.repeat(32)
+    const useScrypt = stored.startsWith(scheme)
+    const actual = useScrypt ? await passwordHash(password, salt) :
+      await deriveLegacy(password, Buffer.from(salt, 'hex'), account.password_iterations, 32, 'sha256')
+    const expected = Buffer.from(useScrypt ? stored.slice(scheme.length) : stored, 'hex')
+    if (!account || actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
       return json({ error: 'invalid_credentials' }, 401)
     }
 
