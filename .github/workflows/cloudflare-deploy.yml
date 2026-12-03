@@ -55,7 +55,7 @@ jobs:
           export ACCOUNT_SMOKE_ID="$account_id"
           cleanup() {
             npx --yes wrangler@4.170.0 d1 execute homestock-db --remote --config cloud/wrangler.production.jsonc \
-              --command "DELETE FROM identities WHERE issuer = 'homestock' AND id IN (SELECT identity_id FROM local_accounts WHERE login_id = '$account_id');"
+              --command "DELETE FROM identities WHERE issuer = 'homestock' AND id IN (SELECT identity_id FROM hs_auth_accounts WHERE login_id = '$account_id');"
           }
           trap cleanup EXIT
           node --input-type=module <<'JS'
