@@ -2,6 +2,8 @@
   "name": "homestock-api",
   "main": "worker.mjs",
   "compatibility_date": "2025-05-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {"FRONTEND_ORIGIN": "https://ymhomer.github.io"},
   "workers_dev": true,
   "preview_urls": false,
   "d1_databases": [{
