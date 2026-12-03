@@ -1,0 +1,37 @@
+name: Check HomeStock Cloudflare access
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [homestock-cloudflare-check]
+    paths: [.github/workflows/cloudflare-check.yml]
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check account and Workers access
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          if [[ ! "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[[:xdigit:]]{32}$ || -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            echo "::error::The Cloudflare token is missing or the account ID is missing or malformed."
+            exit 1
+          fi
+          if ! status=$(curl --silent --show-error --max-time 20 \
+            --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts"); then
+            echo "::error::Could not reach the Cloudflare API."
+            exit 1
+          fi
+          if [[ "$status" != 200 ]]; then
+            echo "::error::Cloudflare Workers API returned HTTP $status. Check the token, account and permissions."
+            exit 1
+          fi
+          echo "Cloudflare accepted the credentials for Workers listing."
