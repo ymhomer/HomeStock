@@ -2,6 +2,7 @@ import { IonApp, IonContent, IonIcon, setupIonicReact } from '@ionic/react';
 import { addOutline, cubeOutline, homeOutline, layersOutline, listOutline, searchOutline, settingsOutline, locationOutline, timeOutline, alertCircleOutline } from 'ionicons/icons';
 import { liveQuery } from 'dexie';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CloudAccount } from './CloudAccount';
 import { createRoot } from 'react-dom/client';
 import { backupText, createInventory, readBackup, spacePath, spaceTrail, nextSpaceCode, spaceTypes, itemCategories, dateLabels, type ExpiryRule, type BulkRow, type SpaceType, type Space, type Inventory, type Item, type Lot } from './inventory';
 import { BulkAdd } from './BulkAdd';
@@ -600,6 +601,7 @@ function App() {
             </div>}
           </section>
         </>}
+        <CloudAccount visible={page === 'Settings'} />
       </main>
     </IonContent>
     <nav className="tab-bar" aria-label="Main navigation">{tabs.map(([name, icon]) =>

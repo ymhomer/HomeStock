@@ -25,6 +25,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+        env:
+          VITE_HOMESTOCK_API_URL: https://homestock-api.ymhomer-4253.workers.dev
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
