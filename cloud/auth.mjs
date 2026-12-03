@@ -39,7 +39,7 @@ async function readPayload(request) {
 
 async function takeAttempt(db, key, limit, windowStart) {
   const row = await db.prepare(`
-    INSERT INTO auth_limits (key, window_start, attempts) VALUES (?, ?, 1)
+    INSERT INTO hs_auth_attempt_windows (key, window_start, attempts) VALUES (?, ?, 1)
     ON CONFLICT(key) DO UPDATE SET attempts =
       CASE WHEN window_start < excluded.window_start THEN 1 ELSE attempts + 1 END,
       window_start = excluded.window_start
@@ -87,7 +87,7 @@ export async function handleAuth(request, env, ctx) {
   try {
     if (action === 'logout') {
       const token = sessionPattern.exec(request.headers.get('Authorization') || '')?.[1]
-      if (token) await db.prepare('DELETE FROM account_sessions WHERE token_hash = ?').bind(sha256(token)).run()
+      if (token) await db.prepare('DELETE FROM hs_auth_sessions WHERE token_hash = ?').bind(sha256(token)).run()
       return json({ status: 'signed_out' })
     }
     if (!['register', 'login', 'recover'].includes(action)) return json({ error: 'not_found' }, 404)
@@ -102,8 +102,8 @@ export async function handleAuth(request, env, ctx) {
       return json({ error: 'try_later' }, 429)
     }
     ctx?.waitUntil(db.batch([
-      db.prepare('DELETE FROM auth_limits WHERE key IN (SELECT key FROM auth_limits WHERE window_start < ? LIMIT 50)').bind(epoch() - 3600),
-      db.prepare('DELETE FROM account_sessions WHERE token_hash IN (SELECT token_hash FROM account_sessions WHERE expires_at <= ? LIMIT 50)').bind(epoch()),
+      db.prepare('DELETE FROM hs_auth_attempt_windows WHERE key IN (SELECT key FROM hs_auth_attempt_windows WHERE window_start < ? LIMIT 50)').bind(epoch() - 3600),
+      db.prepare('DELETE FROM hs_auth_sessions WHERE token_hash IN (SELECT token_hash FROM hs_auth_sessions WHERE expires_at <= ? LIMIT 50)').bind(epoch()),
     ]).catch(() => {}))
 
     if (action === 'register') {
@@ -113,12 +113,12 @@ export async function handleAuth(request, env, ctx) {
         await db.batch([
           db.prepare("INSERT INTO identities (id, issuer, subject) VALUES (?, 'homestock', ?)").bind(identity, identity),
           db.prepare(`
-            INSERT INTO local_accounts (identity_id, login_id, password_hash, password_salt, password_iterations, recovery_hash)
+            INSERT INTO hs_auth_accounts (identity_id, login_id, password_hash, password_salt, password_iterations, recovery_hash)
             VALUES (?, ?, ?, ?, ?, ?)
           `).bind(identity, login, next.hash, next.salt, iterations, next.recoveryHash),
         ])
       } catch (error) {
-        if (await db.prepare('SELECT 1 AS found FROM local_accounts WHERE login_id = ?').bind(login).first()) {
+        if (await db.prepare('SELECT 1 AS found FROM hs_auth_accounts WHERE login_id = ?').bind(login).first()) {
           return json({ error: 'id_unavailable' }, 409)
         }
         throw error
@@ -130,12 +130,12 @@ export async function handleAuth(request, env, ctx) {
       const code = typeof payload?.recoveryCode === 'string' ? payload.recoveryCode.trim().toLowerCase() : ''
       if (!recoveryPattern.test(code)) return json({ error: 'invalid_credentials' }, 401)
       const previous = sha256(code)
-      const existing = await db.prepare('SELECT 1 AS found FROM local_accounts WHERE login_id = ? AND recovery_hash = ?')
+      const existing = await db.prepare('SELECT 1 AS found FROM hs_auth_accounts WHERE login_id = ? AND recovery_hash = ?')
         .bind(login, previous).first()
       if (!existing) return json({ error: 'invalid_credentials' }, 401)
       const next = await credential(password)
       const changed = await db.prepare(`
-        UPDATE local_accounts SET password_hash = ?, password_salt = ?, password_iterations = ?,
+        UPDATE hs_auth_accounts SET password_hash = ?, password_salt = ?, password_iterations = ?,
           recovery_hash = ?, generation = generation + 1
         WHERE login_id = ? AND recovery_hash = ?
       `).bind(next.hash, next.salt, iterations, next.recoveryHash, login, previous).run()
@@ -143,7 +143,7 @@ export async function handleAuth(request, env, ctx) {
       return json({ recoveryCode: next.recoveryCode })
     }
 
-    const account = await db.prepare('SELECT * FROM local_accounts WHERE login_id = ?').bind(login).first()
+    const account = await db.prepare('SELECT * FROM hs_auth_accounts WHERE login_id = ?').bind(login).first()
     const actual = await passwordHash(password, account?.password_salt || '0'.repeat(32), account?.password_iterations || iterations)
     if (!account || !timingSafeEqual(actual, Buffer.from(account.password_hash, 'hex'))) {
       return json({ error: 'invalid_credentials' }, 401)
@@ -152,8 +152,8 @@ export async function handleAuth(request, env, ctx) {
     const token = random(32)
     const expiresAt = epoch() + 8 * 3600
     const written = await db.prepare(`
-      INSERT INTO account_sessions (token_hash, identity_id, generation, expires_at)
-      SELECT ?, identity_id, generation, ? FROM local_accounts WHERE identity_id = ? AND generation = ?
+      INSERT INTO hs_auth_sessions (token_hash, identity_id, generation, expires_at)
+      SELECT ?, identity_id, generation, ? FROM hs_auth_accounts WHERE identity_id = ? AND generation = ?
     `).bind(sha256(token), expiresAt, account.identity_id, account.generation).run()
     if (written.meta.changes !== 1) return json({ error: 'invalid_credentials' }, 401)
     return json({ id: login, token, expiresAt })
@@ -167,7 +167,7 @@ export async function resolveAccount(request, db) {
   if (!token) return null
   return db.prepare(`
     SELECT account.identity_id, account.login_id
-    FROM account_sessions AS session JOIN local_accounts AS account
+    FROM hs_auth_sessions AS session JOIN hs_auth_accounts AS account
       ON account.identity_id = session.identity_id AND account.generation = session.generation
     WHERE session.token_hash = ? AND session.expires_at > ?
   `).bind(sha256(token), epoch()).first()
