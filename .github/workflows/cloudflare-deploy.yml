@@ -1,0 +1,50 @@
+name: Deploy HomeStock Cloudflare backend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [homestock-cloud-deploy]
+    paths: [.github/workflows/cloudflare-deploy.yml, 'cloud/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homestock-cloud-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/homestock-cloud-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Apply HomeStock D1 migration
+        run: npx --yes wrangler@4.170.0 d1 migrations apply homestock-db --remote --config cloud/wrangler.production.jsonc
+      - name: Deploy Worker and check D1 readiness
+        shell: bash
+        run: |
+          set -o pipefail
+          log=$(mktemp)
+          npx --yes wrangler@4.170.0 deploy --config cloud/wrangler.production.jsonc | tee "$log"
+          url=$(grep -Eo 'https://homestock-api\.[a-zA-Z0-9-]+\.workers\.dev' "$log" | head -n 1)
+          for attempt in {1..12}; do
+            if body=$(curl --fail --silent --show-error --max-time 10 "$url/health") &&
+              node -e 'const x=JSON.parse(require("fs").readFileSync(0,"utf8")); if(x.status!=="ready") process.exit(1);' <<< "$body"; then
+              echo "HomeStock D1 readiness verified at $url/health" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [[ "$attempt" != 12 ]]; then sleep 5; fi
+          done
+          echo "::error::HomeStock health endpoint did not become ready at $url/health."
+          exit 1
