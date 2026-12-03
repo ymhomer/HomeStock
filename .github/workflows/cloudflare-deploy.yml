@@ -75,7 +75,10 @@ jobs:
               body: JSON.stringify(payload),
               signal: AbortSignal.timeout(20000),
             });
-            assert.equal(response.status, expected, action + ' HTTP status');
+            if (response.status !== expected) {
+              const detail = await response.json().catch(() => ({}));
+              throw new Error(action + ' failed: HTTP ' + response.status + ' ' + (detail.stage || detail.error || ''));
+            }
             assert.equal(response.headers.get('access-control-allow-origin'), 'https://ymhomer.github.io');
             return response.json();
           }
