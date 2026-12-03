@@ -3,7 +3,7 @@ name: Deploy HomeStock Cloudflare backend
 on:
   workflow_dispatch:
   push:
-    branches: [homestock-cloud-deploy]
+    branches: [homestock-account-release]
     paths: [.github/workflows/cloudflare-deploy.yml, 'cloud/**']
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/homestock-cloud-deploy'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/homestock-account-release'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -48,3 +48,46 @@ jobs:
           done
           echo "::error::HomeStock health endpoint did not become ready at $url/health."
           exit 1
+      - name: Verify live account registration, login and recovery
+        shell: bash
+        run: |
+          account_id="smoke-$(openssl rand -hex 9)"
+          export ACCOUNT_SMOKE_ID="$account_id"
+          cleanup() {
+            npx --yes wrangler@4.170.0 d1 execute homestock-db --remote --config cloud/wrangler.production.jsonc \
+              --command "DELETE FROM identities WHERE issuer = 'homestock' AND id IN (SELECT identity_id FROM local_accounts WHERE login_id = '$account_id');"
+          }
+          trap cleanup EXIT
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { randomBytes } from 'node:crypto';
+          const id = process.env.ACCOUNT_SMOKE_ID;
+          const password = randomBytes(24).toString('hex');
+          const nextPassword = randomBytes(24).toString('hex');
+          async function call(action, payload, expected, token) {
+            const response = await fetch('https://homestock-api.ymhomer-4253.workers.dev/auth/' + action, {
+              method: 'POST',
+              headers: {
+                Origin: 'https://ymhomer.github.io',
+                'Content-Type': 'application/json',
+                ...(token && { Authorization: 'Bearer ' + token }),
+              },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(20000),
+            });
+            assert.equal(response.status, expected, action + ' HTTP status');
+            assert.equal(response.headers.get('access-control-allow-origin'), 'https://ymhomer.github.io');
+            return response.json();
+          }
+          const { recoveryCode } = await call('register', { id, password }, 201);
+          assert(typeof recoveryCode === 'string' && recoveryCode.length === 32, 'Recovery code issued');
+          const { token } = await call('login', { id, password }, 200);
+          assert(typeof token === 'string' && token.length === 64, 'Session issued');
+          const recovered = await call('recover', { id, password: nextPassword, recoveryCode }, 200);
+          assert(recovered.recoveryCode && recovered.recoveryCode !== recoveryCode, 'Recovery code rotated');
+          await call('recover', { id, password: nextPassword, recoveryCode }, 401);
+          await call('login', { id, password }, 401);
+          const fresh = await call('login', { id, password: nextPassword }, 200);
+          await call('logout', {}, 200, fresh.token);
+          console.log('Live HomeStock account flow verified.');
+          JS
