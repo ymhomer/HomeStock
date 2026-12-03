@@ -30,14 +30,21 @@ jobs:
         with:
           node-version: '24'
       - name: Apply HomeStock D1 migration
-        run: npx --yes wrangler@4 d1 migrations apply homestock-db --remote --config cloud/wrangler.production.jsonc
+        run: npx --yes wrangler@4.170.0 d1 migrations apply homestock-db --remote --config cloud/wrangler.production.jsonc
       - name: Deploy Worker and check D1 readiness
         shell: bash
         run: |
           set -o pipefail
           log=$(mktemp)
-          npx --yes wrangler@4 deploy --config cloud/wrangler.production.jsonc | tee "$log"
+          npx --yes wrangler@4.170.0 deploy --config cloud/wrangler.production.jsonc | tee "$log"
           url=$(grep -Eo 'https://homestock-api\.[a-zA-Z0-9-]+\.workers\.dev' "$log" | head -n 1)
-          curl --fail --silent --show-error --retry 5 --retry-delay 3 --max-time 10 "$url/health" |
-            node -e 'const x=JSON.parse(require("fs").readFileSync(0,"utf8")); if(x.status!=="ready") process.exit(1);'
-          echo "HomeStock D1 readiness verified at $url/health" >> "$GITHUB_STEP_SUMMARY"
+          for attempt in {1..12}; do
+            if body=$(curl --fail --silent --show-error --max-time 10 "$url/health") &&
+              node -e 'const x=JSON.parse(require("fs").readFileSync(0,"utf8")); if(x.status!=="ready") process.exit(1);' <<< "$body"; then
+              echo "HomeStock D1 readiness verified at $url/health" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [[ "$attempt" != 12 ]]; then sleep 5; fi
+          done
+          echo "::error::HomeStock health endpoint did not become ready at $url/health."
+          exit 1
