@@ -321,9 +321,12 @@ function App() {
   const closeAllPanels = () => {
     const depth = Number(history.state?.homestockPanelDepth) || 0;
     panelHistory.current = [];
-    setPreviousPanels([]);
-    setPanel(undefined);
-    if (depth > 0) history.go(-depth);
+    if (depth > 0) {
+      history.go(-depth);
+    } else {
+      setPreviousPanels([]);
+      setPanel(undefined);
+    }
   };
   const open = (value: Panel) => {
     setFormError('');
