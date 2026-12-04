@@ -52,7 +52,7 @@ test('empty inventory, nested location, stock use, search and offline reload', a
   await page.getByLabel('Find a location').fill('O001');
   await expect(page.getByRole('button', { name: /Kitchen Kitchen/ })).toBeVisible();
   await page.getByLabel('Find a location').press('Enter');
-  await expect(page.getByRole('dialog', { name: 'Move stock' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Choose location' })).toBeVisible();
   await page.getByLabel('Find a location').clear();
   await page.getByRole('button', { name: 'Select Unassigned' }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -148,11 +148,11 @@ test('moving a location keeps its descendants and new path on mobile', async ({ 
   const form = page.getByRole('dialog', { name: 'Edit location' });
   await form.getByLabel('Location name').fill('Portable tools');
   await form.getByRole('button', { name: 'My home (Root)', exact: true }).click();
-  await form.getByLabel('Find a location').fill('Inside tray');
-  await expect(form.getByText('No matching spaces.')).toBeVisible();
-  await form.getByLabel('Find a location').fill('Storage');
-  await form.getByRole('button', { name: /^Storage/ }).click();
-  await form.getByRole('button', { name: 'Select this space' }).click();
+  await page.getByRole('dialog', { name: 'Parent location' }).getByLabel('Find a location').fill('Inside tray');
+  await expect(page.getByRole('dialog', { name: 'Parent location' }).getByText('No matching spaces.')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Parent location' }).getByLabel('Find a location').fill('Storage');
+  await page.getByRole('dialog', { name: 'Parent location' }).getByRole('button', { name: /^Storage/ }).click();
+  await page.getByRole('dialog', { name: 'Parent location' }).getByRole('button', { name: 'Select this space' }).click();
   await form.getByLabel('Movable container').check();
   await form.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Portable tools' })).toBeVisible();
@@ -248,7 +248,7 @@ test('search keeps input position and restores the result scroll after details',
   const scrollTop = await results.evaluate((element) => element.scrollTop);
   expect(scrollTop).toBeGreaterThan(0);
   await row.click();
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.goBack();
   await expect(search).toHaveValue('Scroll item');
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Items', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => results.evaluate((element) => element.scrollTop)).toBe(scrollTop);
