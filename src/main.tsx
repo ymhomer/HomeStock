@@ -136,13 +136,46 @@ function matchesSpace(spaces: Inventory['spaces'], id: string | null, query: str
   return `${spacePath(spaces, id)} ${codes.join('/')} ${codes.join(' ')} ${trail.map((space) => space.alias ?? '').join(' ')}`.toLowerCase().includes(query);
 }
 
+type PickerHistory = { id: string; depth: number; parent: string | null };
+
 function SpacePicker({ spaces, initial, excluded, rootLabel = 'Unassigned', label = 'Space', onSelect }: {
   spaces: Inventory['spaces']; initial: string | null; excluded?: string | null; rootLabel?: string; label?: string;
   onSelect?: (id: string | null) => void;
 }) {
   const [selected, setSelected] = useState(initial);
-  const [parent, setParent] = useState<string | null>(null);
-  const [browsing, setBrowsing] = useState(false);
+  const pickerId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [picker, setPicker] = useState<PickerHistory | null>(null);
+  const parent = picker?.parent ?? null;
+  useEffect(() => {
+    const onBack = (event: PopStateEvent) => {
+      const location = event.state?.homestockPicker as PickerHistory | undefined;
+      setPicker(location?.id === pickerId ? location : null);
+      setQuery('');
+    };
+    window.addEventListener('popstate', onBack);
+    return () => window.removeEventListener('popstate', onBack);
+  }, [pickerId]);
+  const browsing = picker !== null;
+  useEffect(() => {
+    if (!browsing) return;
+    const view = dialog.current!;
+    view.showModal();
+    return () => view.close();
+  }, [browsing]);
+
+  const visit = (id: string | null) => {
+    const location = { id: pickerId, depth: (picker?.depth ?? 0) + 1, parent: id };
+    history.pushState({ ...history.state, homestockPicker: location }, '');
+    setQuery('');
+    setPicker(location);
+  };
+  const select = (value: string | null) => {
+    if (!picker) return;
+    setSelected(value);
+    onSelect?.(value);
+    history.go(-picker.depth);
+  };
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
   const visible = term ? spaces.filter((space) => matchesSpace(spaces, space.id, term))
@@ -154,33 +187,38 @@ function SpacePicker({ spaces, initial, excluded, rootLabel = 'Unassigned', labe
   return <fieldset className="space-picker">
     <legend>{label}</legend>
     <input type="hidden" name="space" value={selected ?? ''} />
-    <button type="button" aria-expanded={browsing} onClick={() => {
-      setQuery(''); setBrowsing(!browsing);
-    }}>
+    <button type="button" aria-expanded={browsing} onClick={() => visit(null)}>
       {selected === excluded ? 'Choose a destination' : selected === null ? rootLabel : spacePath(spaces, selected)}
     </button>
-    {browsing && <div className="picker">
+    {picker && <dialog ref={dialog} className="location-picker-dialog" aria-labelledby={pickerId}
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); history.back(); }}>
+      <header className="dialog-head">
+        <h2 id={pickerId}>{label === 'Space' ? 'Choose location' : label}</h2>
+        <button type="button" className="quiet" onClick={() => history.back()}>
+          {current ? 'Back' : 'Cancel'}
+        </button>
+      </header>
       <label>Find a location<input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }} /></label>
-      <p>{term ? 'Search results' : parent === null ? 'All spaces' : spacePath(spaces, parent)}</p>
-      {!term && <div className="actions">
-        {current && <button type="button" onClick={() => setParent(current.parent)}>Back</button>}
-        {excluded !== parent && <button type="button" className="primary" onClick={() => {
-          setSelected(parent); onSelect?.(parent); setBrowsing(false);
-        }}>{parent === null ? `Select ${rootLabel}` : 'Select this space'}</button>}
+      <div className="picker-results" key={parent}>
+        <p>{term ? 'Search results' : parent === null ? 'All spaces' : spacePath(spaces, parent)}</p>
+        {recent.length > 0 && <><h3>Recent locations</h3><ul className="rows">
+          {recent.map((entry) => <li key={entry.id}><button type="button" className="row" onClick={() => select(entry.id)}>
+            {spacePath(spaces, entry.id)}</button></li>)}
+        </ul></>}
+        {term && visible.length === 0 && <p className="empty">No matching spaces.</p>}
+        <ul className="rows">{visible.map((space) =>
+          <li key={space.id}><button type="button" className="row" onClick={() => visit(space.id)}>
+            <span className="row-copy"><strong>{space.name}</strong>{term && <span className="meta">{spacePath(spaces, space.id)}</span>}</span>
+            <span aria-hidden="true">›</span>
+          </button></li>)}</ul>
+      </div>
+      {!term && excluded !== parent && <div className="actions form-footer">
+        <button type="button" className="primary" onClick={() => select(parent)}>
+          {parent === null ? `Select ${rootLabel}` : 'Select this space'}
+        </button>
       </div>}
-      {recent.length > 0 && <><h3>Recent locations</h3><ul className="rows">
-        {recent.map((entry) => <li key={entry.id}><button type="button" className="row" onClick={() => {
-          setSelected(entry.id); onSelect?.(entry.id); setBrowsing(false);
-        }}>{spacePath(spaces, entry.id)}</button></li>)}
-      </ul></>}
-      {term && visible.length === 0 && <p className="empty">No matching spaces.</p>}
-      <ul className="rows">{visible.map((space) =>
-        <li key={space.id}><button type="button" className="row" onClick={() => { setParent(space.id); setQuery(''); }}>
-          <span className="row-copy"><strong>{space.name}</strong>{term && <span className="meta">{spacePath(spaces, space.id)}</span>}</span>
-          <span aria-hidden="true">›</span>
-        </button></li>)}</ul>
-    </div>}
+    </dialog>}
   </fieldset>;
 }
 
@@ -242,6 +280,18 @@ function App() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [panel, setPanel] = useState<Panel>();
   const [previousPanels, setPreviousPanels] = useState<Panel[]>([]);
+  const panelHistory = useRef<Panel[]>([]);
+  useEffect(() => {
+    const onBack = (event: PopStateEvent) => {
+      const depth = Number(event.state?.homestockPanelDepth) || 0;
+      const destination = panelHistory.current.slice(0, depth);
+      setPanel(destination.at(-1));
+      setPreviousPanels(destination.slice(0, -1));
+      if (!event.state?.homestockPicker) setFormError('');
+    };
+    window.addEventListener('popstate', onBack);
+    return () => window.removeEventListener('popstate', onBack);
+  }, []);
   const [quickQuery, setQuickQuery] = useState('');
   const quickResults = useRef<HTMLDivElement>(null);
   const quickScroll = useRef(0);
@@ -262,16 +312,30 @@ function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  const open = (value: Panel) => {
-    setFormError('');
-    setPreviousPanels([]);
-    if (value.kind === 'add') setItemName('');
+  const showPanel = (value: Panel, previous: Panel[]) => {
+    panelHistory.current = [...previous, value];
+    history.pushState({ homestockPanelDepth: panelHistory.current.length }, '');
+    setPreviousPanels(previous);
     setPanel(value);
   };
-  const drill = (value: Panel) => {
-    if (panel) setPreviousPanels([...previousPanels, panel]);
+  const closeAllPanels = () => {
+    const depth = Number(history.state?.homestockPanelDepth) || 0;
+    panelHistory.current = [];
+    if (depth > 0) {
+      history.go(-depth);
+    } else {
+      setPreviousPanels([]);
+      setPanel(undefined);
+    }
+  };
+  const open = (value: Panel) => {
     setFormError('');
-    setPanel(value);
+    if (value.kind === 'add') setItemName('');
+    showPanel(value, []);
+  };
+  const drill = (value: Panel) => {
+    setFormError('');
+    showPanel(value, panel ? [...previousPanels, panel] : []);
   };
   const startQuick = (mode: QuickMode) => {
     quickScroll.current = 0;
@@ -287,8 +351,8 @@ function App() {
   const close = () => {
     if (saving.current) return;
     setFormError('');
-    setPanel(previousPanels.at(-1));
-    setPreviousPanels(previousPanels.slice(0, -1));
+    if (history.state?.homestockPanelDepth) history.back();
+    else closeAllPanels();
   };
 
   async function saveBulk(rows: BulkRow[], location: string | null) {
@@ -299,7 +363,7 @@ function App() {
       await repository.acquireBulk(rows, location, localDate(new Date()));
       if (location) rememberSpace(location);
       setNotice(`Saved ${rows.length} stock entries.`);
-      setPanel(undefined);
+      closeAllPanels();
     } finally {
       saving.current = false;
       setBusy(false);
@@ -351,8 +415,7 @@ function App() {
         setSpace(null);
       }
       setNotice(panel.kind === 'restore' ? 'Backup restored. Your previous inventory is available in Settings.' : 'Saved.');
-      setPreviousPanels([]);
-      setPanel(undefined);
+      closeAllPanels();
     } catch (error) {
       setFormError(errorText(error));
     } finally {
