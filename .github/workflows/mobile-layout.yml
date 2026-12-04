@@ -3,7 +3,7 @@ name: HomeStock mobile layout
 on:
   pull_request:
   push:
-    branches: [homestock-mobile-layout]
+    branches: [homestock-mobile-flow]
     paths: [.github/workflows/mobile-layout.yml]
 
 permissions:
@@ -24,4 +24,4 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm exec -- playwright install --with-deps chromium --only-shell
-      - run: npm run test:e2e -- tests/e2e/mobile-layout.spec.ts
+      - run: npm run test:e2e
