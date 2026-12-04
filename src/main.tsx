@@ -15,6 +15,8 @@ const tabs = [
   ['Home', homeOutline], ['Items', cubeOutline], ['Spaces', layersOutline], ['Activity', listOutline],
 ] as const;
 type Page = typeof tabs[number][0] | 'Settings' | 'Needs attention' | 'Unassigned';
+type PageRoute = { page: Page; space: string | null };
+const homeRoute: PageRoute = { page: 'Home', space: null };
 const stockFilters = ['All', 'In stock', 'Out of stock', 'Low stock', 'Unassigned'] as const;
 type StockFilter = typeof stockFilters[number];
 const activityActions = ['All actions', 'Added', 'Restocked', 'Used', 'Moved'] as const;
@@ -268,13 +270,12 @@ function readPreferences() {
 function App() {
   const [data, setData] = useState<Inventory>();
   const [loadError, setLoadError] = useState('');
-  const [page, setPage] = useState<Page>('Home');
-  const [settingsFrom, setSettingsFrom] = useState<Page>('Home');
+  const [route, setRoute] = useState<PageRoute>(() => history.state?.homestockRoute ?? homeRoute);
+  const { page } = route;
   const [preferences, setPreferences] = useState(readPreferences);
   const [activityFilter, setActivityFilter] = useState<EntryFilter>('All actions');
   const [attentionFilter, setAttentionFilter] = useState('All');
   const [backupOpen, setBackupOpen] = useState(false);
-  const [space, setSpace] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [stockFilter, setStockFilter] = useState<StockFilter>('All');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -282,7 +283,17 @@ function App() {
   const [previousPanels, setPreviousPanels] = useState<Panel[]>([]);
   const panelHistory = useRef<Panel[]>([]);
   useEffect(() => {
+    if (!history.state?.homestockRoute) {
+      history.replaceState({ homestockRoot: true }, '');
+      history.pushState({ homestockRoute: homeRoute }, '');
+    }
     const onBack = (event: PopStateEvent) => {
+      const nextRoute: PageRoute = event.state?.homestockRoute ?? homeRoute;
+      setRoute((current) => {
+        if (current.page === nextRoute.page && current.space === nextRoute.space) return current;
+        return nextRoute;
+      });
+      if (event.state?.homestockRoot) history.forward();
       const depth = Number(event.state?.homestockPanelDepth) || 0;
       const destination = panelHistory.current.slice(0, depth);
       setPanel(destination.at(-1));
@@ -314,7 +325,7 @@ function App() {
 
   const showPanel = (value: Panel, previous: Panel[]) => {
     panelHistory.current = [...previous, value];
-    history.pushState({ homestockPanelDepth: panelHistory.current.length }, '');
+    history.pushState({ homestockRoute: route, homestockPanelDepth: panelHistory.current.length }, '');
     setPreviousPanels(previous);
     setPanel(value);
   };
@@ -347,7 +358,21 @@ function App() {
     localStorage.setItem(preferencesKey, JSON.stringify(value));
     setPreferences(value);
   };
-  const showPage = (value: Page) => { setNotice(''); setPage(value); };
+  const navigate = (next: PageRoute, replacePanel = false) => {
+    if (!replacePanel && next.page === page && next.space === route.space) return;
+    setNotice('');
+    const state = { homestockRoute: next };
+    if (replacePanel) {
+      history.replaceState(state, '');
+      panelHistory.current = [];
+      setPreviousPanels([]);
+      setPanel(undefined);
+    } else {
+      history.pushState(state, '');
+    }
+    setRoute(next);
+  };
+  const showPage = (value: Page) => navigate({ page: value, space: null });
   const close = () => {
     if (saving.current) return;
     setFormError('');
@@ -412,7 +437,6 @@ function App() {
         if (panel.action === 'Moved' && location) rememberSpace(location);
       } else if (panel.kind === 'restore') {
         await repository.restore(panel.text);
-        setSpace(null);
       }
       setNotice(panel.kind === 'restore' ? 'Backup restored. Your previous inventory is available in Settings.' : 'Saved.');
       closeAllPanels();
@@ -442,8 +466,9 @@ function App() {
   const total = (item: Item, location?: string | null) => data.lots
     .filter((lot) => lot.item === item.id && (location === undefined || lot.space === location))
     .reduce((sum, lot) => sum + lot.quantity, 0);
+  const currentSpace = data.spaces.find((candidate) => candidate.id === route.space);
+  const space = currentSpace?.id ?? null;
   const childSpaces = data.spaces.filter((candidate) => candidate.parent === space);
-  const currentSpace = data.spaces.find((candidate) => candidate.id === space);
   const trail = spaceTrail(data.spaces, space);
   const itemsHere = data.items.filter((item) => total(item, space) > 0);
   const matchesItem = (item: Item, q: string) => !q || [item.name, item.details?.alias, item.details?.category].some((value) => value?.toLowerCase().includes(q)) ||
@@ -484,7 +509,7 @@ function App() {
       <span className="row-copy"><strong>{item.name}</strong>{item.details && <span className="meta">{item.details.category}{item.details.alias ? ` · ${item.details.alias}` : ''}</span>}</span>
       <span className="meta">{amountText(item, total(item, location))} in stock</span>
     </button></li>)}</ul>;
-  const showSpace = (id: string | null) => { setSpace(id); showPage('Spaces'); };
+  const showSpace = (id: string | null) => navigate({ page: 'Spaces', space: id });
 
   const chooseQuickItem = (item: Item, mode: QuickMode) => {
     if (mode === 'search') { drill({ kind: 'item', item }); return; }
@@ -497,7 +522,7 @@ function App() {
     <header className="shell-header">
       <button className="icon-button" aria-label="Global search" onClick={() => startQuick('search')}><IonIcon icon={searchOutline} aria-hidden="true" /></button>
       <button className="brand" onClick={() => showPage('Home')}>HomeStock <span>· Home Inventory</span></button>
-      <button className="icon-button" aria-label="Settings" onClick={() => { if (page !== 'Settings') setSettingsFrom(page); showPage('Settings'); }}><IonIcon icon={settingsOutline} aria-hidden="true" /></button>
+      <button className="icon-button" aria-label="Settings" onClick={() => showPage('Settings')}><IonIcon icon={settingsOutline} aria-hidden="true" /></button>
     </header>
     <IonContent key={page === 'Spaces' ? space ?? page : page}>
       <main className="page">
@@ -512,9 +537,9 @@ function App() {
           </ol>
         </nav>}
         <div className="page-heading">
-          {page === 'Settings' && <button className="quiet" aria-label="Back from settings" onClick={() => showPage(settingsFrom)}>←</button>}
-          {page === 'Needs attention' && <button className="quiet" aria-label="Back to home" onClick={() => showPage('Home')}>←</button>}
-          {page === 'Unassigned' && <button className="quiet" aria-label="Back to spaces" onClick={() => showSpace(null)}>←</button>}
+          {page === 'Settings' && <button className="quiet" aria-label="Back from settings" onClick={() => history.back()}>←</button>}
+          {page === 'Needs attention' && <button className="quiet" aria-label="Back to home" onClick={() => history.back()}>←</button>}
+          {page === 'Unassigned' && <button className="quiet" aria-label="Back to spaces" onClick={() => history.back()}>←</button>}
           <h1>{page === 'Home' ? preferences.home : page === 'Spaces' ? currentSpace?.name ?? 'Spaces' : page}</h1>
           {(['Spaces', 'Activity', 'Needs attention', 'Unassigned', 'Items'] as Page[]).includes(page) &&
             <button className="primary" onClick={() => open({ kind: 'add', space: page === 'Spaces' ? space : null })}>
@@ -585,7 +610,7 @@ function App() {
                 <span aria-hidden="true">›</span>
               </button>
             </li>)}
-            {!currentSpace && <li><button className="row space-tile" onClick={() => { setSpace(null); showPage('Unassigned'); }}>
+            {!currentSpace && <li><button className="row space-tile" onClick={() => showPage('Unassigned')}>
               <span className="row-icon"><IonIcon icon={layersOutline} aria-hidden="true" /></span>
               <span className="row-copy"><strong>Unassigned</strong><span className="meta">No location assigned</span></span><span aria-hidden="true">›</span>
             </button></li>}
@@ -705,7 +730,7 @@ function App() {
             <h3>Spaces</h3>
             {quickSpaces.length === 0 ? <p className="empty">{quickTerm ? 'No matching spaces.' : 'No spaces yet.'}</p>
               : <ul className="rows">{quickSpaces.map((entry) =>
-                <li key={entry.id}><button className="row" onClick={() => { close(); showSpace(entry.id); }}>
+                <li key={entry.id}><button className="row" onClick={() => navigate({ page: 'Spaces', space: entry.id }, true)}>
                   {spacePath(data.spaces, entry.id)}</button></li>)}</ul>}
           </>}
         </div>
