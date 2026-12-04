@@ -26,3 +26,36 @@ for (const width of [320, 360, 390, 430]) {
     await expect(nav).toBeInViewport();
   });
 }
+
+test('browser Back unwinds the location picker without clearing the item draft', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Browse spaces' }).click();
+  await page.getByRole('button', { name: 'Add location' }).click();
+  await page.getByLabel('Location name').fill('Kitchen');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Add item' }).click();
+  const add = page.getByRole('dialog', { name: 'Add item' });
+  await add.getByLabel('Item name').fill('Tea');
+  await add.getByRole('button', { name: 'Unassigned' }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose location' });
+  await picker.getByRole('button', { name: 'Kitchen' }).click();
+  await page.goBack();
+  await expect(picker.getByText('All spaces')).toBeVisible();
+  await page.goBack();
+  await expect(picker).toHaveCount(0);
+  await expect(add.getByLabel('Item name')).toHaveValue('Tea');
+  await expect(add.getByRole('button', { name: 'Unassigned' })).toBeVisible();
+
+  await add.getByRole('button', { name: 'Unassigned' }).click();
+  await picker.getByRole('button', { name: 'Kitchen' }).click();
+  await picker.getByRole('button', { name: 'Select this space' }).click();
+  await expect(add.getByRole('button', { name: 'Kitchen' })).toBeVisible();
+  await expect(add.getByLabel('Item name')).toHaveValue('Tea');
+  await page.setViewportSize({ width: 320, height: 360 });
+  await expect(add.getByRole('button', { name: 'Save', exact: true })).toBeInViewport();
+  await add.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(add).toHaveCount(0);
+  await page.getByRole('button', { name: /^Kitchen/ }).click();
+  await expect(page.getByRole('button', { name: /Tea/ })).toBeVisible();
+});
